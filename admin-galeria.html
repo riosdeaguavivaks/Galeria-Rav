@@ -8,6 +8,16 @@
 
 <div id="cards" class="grid"></div></main>
 <div id="ov" class="overlay"><div class="modal"><h2 id="mt"></h2><div id="mc"></div><div id="ma" class="modalActions"></div><div id="st" class="status"></div></div></div>
+<div id="galleryAuth" style="position:fixed;inset:0;z-index:10000;background:linear-gradient(135deg,#02152f,#063f92);display:grid;place-items:center;padding:18px">
+<form onsubmit="galleryLogin(event)" style="width:min(440px,100%);background:white;padding:28px;border-radius:18px;box-shadow:0 12px 50px #0005">
+<img src="ravofficial.png" alt="RAV" style="display:block;width:85px;height:85px;object-fit:contain;margin:auto">
+<h2 data-es="Acceso administrativo RAV" data-en="RAV administrative access" style="text-align:center;color:#063f92">Acceso administrativo RAV</h2>
+<p data-es="Introduce la contraseña de administración." data-en="Enter the administration password.">Introduce la contraseña de administración.</p>
+<input id="galleryPassword" type="password" autocomplete="current-password" required style="width:100%;padding:13px;border:1px solid #ccd6df;border-radius:9px;font-size:16px">
+<button id="galleryLoginBtn" class="primary" type="submit" style="width:100%;margin-top:12px" data-es="ENTRAR" data-en="SIGN IN">ENTRAR</button>
+<p id="galleryLoginStatus" role="alert" style="color:#b42318;font-weight:bold"></p>
+<a href="https://www.riosdeaguavivaks.com/?acceso-admin=1" data-es="Volver a Administración RAV" data-en="Return to RAV administration">Volver a Administración RAV</a>
+</form></div><style>#galleryAuth[hidden]{display:none!important}</style>
 <script>
 const ENDPOINT="https://script.google.com/macros/s/AKfycbwFiDih2S_UUJnhOlX05a-fyjuAACO6V1eicgRROCNBcL0trOr27S9zCqH4FrC7w9x0fw/exec";
 const API="https://api.github.com/repos/riosdeaguavivaks/Galeria-Rav/contents/";
@@ -44,21 +54,62 @@ function pickPhotos(x){for(const f of x.files)if(f.type.startsWith("image/"))sel
 function drawPrev(){phn.textContent=selected.length?t(selected.length+" seleccionada(s)",selected.length+" selected"):"";prev.innerHTML=selected.map((x,i)=>`<div class="pic"><img src="${x.url}"><button class="x" onclick="rm(${i})">🗑️</button></div>`).join("")}
 function rm(i){URL.revokeObjectURL(selected[i].url);selected.splice(i,1);drawPrev()}
 async function webp(file,q=.84){const bmp=await createImageBitmap(file);let w=bmp.width,h=bmp.height,m=Math.min(1,1920/Math.max(w,h));w=Math.round(w*m);h=Math.round(h*m);const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(bmp,0,0,w,h);const blob=await new Promise(r=>c.toBlob(r,"image/webp",q));return await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(blob)})}
-async function post(data){await fetch(ENDPOINT,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(data)});return true}
-async function saveNew(){const ne=nes.value.trim(),nn=nen.value.trim()||ne;if(!ne||!cover){st.textContent=t("⚠️ Escribe el nombre y selecciona portada.","⚠️ Enter a name and select a cover.");return}try{ov.classList.add("busy");st.textContent=t("⏳ Optimizando y publicando...","⏳ Optimizing and publishing...");const cb=await webp(cover,.88);await post({accion:"galeriaCrearAlbum",tituloEs:ne,tituloEn:nn,portadaBase64:cb,fotos:[]});st.textContent=t("✅ Enviado. Espera unos segundos mientras GitHub publica el álbum.","✅ Sent. Wait a few seconds while GitHub publishes the album.");setTimeout(()=>{closeM();loadAlbums()},7000)}catch(e){st.textContent="⚠️ "+e.message}finally{ov.classList.remove("busy")}}
+// Autorización propia de la galería: no comparte contraseñas ni tokens entre dominios.
+let galleryToken = sessionStorage.getItem("ravGallerySession") || "";
+let galleryLastActivity = Date.now();
+const GALLERY_IDLE = 5 * 60 * 1000;
+function galleryLock(){
+  galleryToken="";
+  sessionStorage.removeItem("ravGallerySession");
+  document.getElementById("galleryAuth").hidden=false;
+  document.getElementById("galleryPassword").value="";
+}
+async function galleryRequest(data){
+  let r;
+  try { r=await fetch(ENDPOINT,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(data),redirect:"follow"}); }
+  catch(e){throw new Error(t("No se pudo verificar la respuesta del servidor. Revisa GitHub antes de repetir la operación.","Server response could not be verified. Check GitHub before retrying."));}
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  let result;
+  try{result=await r.json();}catch(e){throw new Error(t("El servidor no devolvió JSON válido.","Server did not return valid JSON."));}
+  return result;
+}
+async function galleryLogin(e){
+  e.preventDefault();
+  const pwd=document.getElementById("galleryPassword"), btn=document.getElementById("galleryLoginBtn"), msg=document.getElementById("galleryLoginStatus");
+  btn.disabled=true;msg.textContent=t("Verificando...","Verifying...");
+  try{
+    const r=await galleryRequest({accion:"adminLogin",password:pwd.value});
+    if(!r.ok || !r.token)throw new Error(r.error||t("Acceso denegado.","Access denied."));
+    galleryToken=r.token;sessionStorage.setItem("ravGallerySession",galleryToken);galleryLastActivity=Date.now();
+    pwd.value="";msg.textContent="";document.getElementById("galleryAuth").hidden=true;loadAlbums();
+  }catch(e){msg.textContent=e.message;}finally{btn.disabled=false;}
+}
+async function post(data){
+  if(!galleryToken || Date.now()-galleryLastActivity>GALLERY_IDLE){galleryLock();throw new Error(t("Inicia sesión y vuelve a intentar.","Sign in and try again."));}
+  const r=await galleryRequest({...data,adminToken:galleryToken});
+  if(!r.ok){
+    if(/no autorizado/i.test(r.error||""))galleryLock();
+    throw new Error(r.error||t("Operación rechazada por el servidor.","Operation rejected by server."));
+  }
+  galleryLastActivity=Date.now();return r;
+}
+["pointerdown","keydown","touchstart"].forEach(ev=>document.addEventListener(ev,()=>{if(galleryToken&&Date.now()-galleryLastActivity<=GALLERY_IDLE)galleryLastActivity=Date.now();},{passive:true}));
+setInterval(()=>{if(galleryToken&&Date.now()-galleryLastActivity>GALLERY_IDLE&&!ov.classList.contains("busy"))galleryLock();},1000);
+
+async function saveNew(){const ne=nes.value.trim(),nn=nen.value.trim()||ne;if(!ne||!cover){st.textContent=t("⚠️ Escribe el nombre y selecciona portada.","⚠️ Enter a name and select a cover.");return}try{ov.classList.add("busy");st.textContent=t("⏳ Optimizando y publicando...","⏳ Optimizing and publishing...");const cb=await webp(cover,.88);await post({accion:"galeriaCrearAlbum",tituloEs:ne,tituloEn:nn,portadaBase64:cb,fotos:[]});st.textContent=t("✅ Álbum guardado en GitHub. La página pública puede tardar en actualizarse.","✅ Album saved in GitHub. The public site may take time to update.");setTimeout(()=>{closeM();loadAlbums()},7000)}catch(e){st.textContent="⚠️ "+e.message}finally{ov.classList.remove("busy")}}
 async function listFiles(a){const r=await fetch(API+a.basePath.replace(/^\/+/,""),{cache:"no-store"});if(!r.ok)throw new Error("GitHub "+r.status);return (await r.json()).filter(x=>x.type==="file"&&/\.(jpg|jpeg|png|webp)$/i.test(x.name)&&!/^portada\./i.test(x.name))}
 async function openAlbum(i){current=albums[i];show(lang==="es"?current.tituloEs:(current.tituloEn||current.tituloEs),`<div class="actions"><button class="primary" onclick="document.getElementById('add').click()">${t("＋ SUBIR FOTOGRAFÍAS","＋ UPLOAD PHOTOS")}</button><button onclick="changeCover(${i})">${t("🖼️ CAMBIAR PORTADA","🖼️ CHANGE COVER")}</button>${i>=legacy.length?`<button class="danger" onclick="deleteAlbum(${i})">${t("🗑️ ELIMINAR ÁLBUM","🗑️ DELETE ALBUM")}</button>`:""}</div><input id="add" type="file" accept="image/*" multiple onchange="addPhotos(this)"><p class="small">${t("Cada fotografía publicada tiene su botón 🗑️ para eliminar solamente esa foto.","Each published photo has its own 🗑️ button to delete only that photo.")}</p><div id="pub" class="published"><div class="small">${t("Cargando...","Loading...")}</div></div>`,`<button onclick="closeM()">${t("← REGRESAR A ÁLBUMES","← BACK TO ALBUMS")}</button>`);try{const f=await listFiles(current);pub.innerHTML=f.length?f.map(x=>`<div class="pic"><img src="${x.download_url}"><button class="x" title="${t("Eliminar foto","Delete photo")}" onclick="delPhoto('${encodeURIComponent(x.name)}')">🗑️</button></div>`).join(""):`<div class="small">${t("No hay fotografías todavía.","No photos yet.")}</div>`}catch(e){pub.innerHTML=`<div class="small">⚠️ ${esc(e.message)}</div>`}}
-async function addPhotos(x){if(!current)return;try{ov.classList.add("busy");st.textContent=t("⏳ Optimizando y subiendo...","⏳ Optimizing and uploading...");const fs=[];for(let i=0;i<x.files.length;i++)fs.push({nombre:`foto-${Date.now()}-${i+1}.webp`,base64:await webp(x.files[i])});await post({accion:"galeriaAgregarFotos",slug:current.slug,fotos:fs});st.textContent=t("✅ Fotografías enviadas.","✅ Photos sent.");setTimeout(()=>openAlbum(albums.indexOf(current)),6000)}catch(e){st.textContent="⚠️ "+e.message}finally{ov.classList.remove("busy")}}
-async function delPhoto(enc){if(!current)return;const n=decodeURIComponent(enc);if(!confirm(t("¿Eliminar esta fotografía?","Delete this photo?")))return;await post({accion:"galeriaEliminarFoto",slug:current.slug,nombre:n});st.textContent=t("✅ Eliminación enviada.","✅ Delete sent.");setTimeout(()=>openAlbum(albums.indexOf(current)),5000)}
+async function addPhotos(x){if(!current)return;try{ov.classList.add("busy");st.textContent=t("⏳ Optimizando y subiendo...","⏳ Optimizing and uploading...");const fs=[];for(let i=0;i<x.files.length;i++)fs.push({nombre:`foto-${Date.now()}-${i+1}.webp`,base64:await webp(x.files[i])});await post({accion:"galeriaAgregarFotos",slug:current.slug,fotos:fs});st.textContent=t("✅ Fotografías guardadas.","✅ Photos saved.");setTimeout(()=>openAlbum(albums.indexOf(current)),6000)}catch(e){st.textContent="⚠️ "+e.message}finally{ov.classList.remove("busy")}}
+async function delPhoto(enc){try{if(!current)return;const n=decodeURIComponent(enc);if(!confirm(t("¿Eliminar esta fotografía?","Delete this photo?")))return;await post({accion:"galeriaEliminarFoto",slug:current.slug,nombre:n});st.textContent=t("✅ Eliminación enviada.","✅ Delete sent.");setTimeout(()=>openAlbum(albums.indexOf(current)),5000)}catch(e){st.textContent="⚠️ "+e.message}}
 function changeCover(i){current=albums[i];show(t("Cambiar portada","Change cover"),`<label>${t("Nueva portada","New cover")}</label><div class="files"><label class="pick primary" for="newc">${t("📁 SELECCIONAR PORTADA","📁 SELECT COVER")}</label></div><input id="newc" type="file" accept="image/*" onchange="cover=this.files[0]">`,`<button class="primary" onclick="saveCover()">${t("💾 GUARDAR","💾 SAVE")}</button><button onclick="closeM()">${t("CANCELAR","CANCEL")}</button>`)}
-async function saveCover(){if(!current||!cover){st.textContent=t("Selecciona una portada.","Select a cover.");return}ov.classList.add("busy");st.textContent=t("⏳ Guardando...","⏳ Saving...");await post({accion:"galeriaCambiarPortada",slug:current.slug,portadaBase64:await webp(cover,.88)});ov.classList.remove("busy");st.textContent="✅";setTimeout(()=>{closeM();loadAlbums()},5000)}
-async function deleteAlbum(i){const a=albums[i];if(i<legacy.length)return;if(!confirm(t(`¿Eliminar el álbum “${a.tituloEs}” y todas sus fotos?`,`Delete album “${a.tituloEn||a.tituloEs}” and all its photos?`)))return;await post({accion:"galeriaEliminarAlbum",slug:a.slug});setTimeout(loadAlbums,6000)}
+async function saveCover(){try{if(!current||!cover){st.textContent=t("Selecciona una portada.","Select a cover.");return}ov.classList.add("busy");st.textContent=t("⏳ Guardando...","⏳ Saving...");await post({accion:"galeriaCambiarPortada",slug:current.slug,portadaBase64:await webp(cover,.88)});ov.classList.remove("busy");st.textContent="✅";setTimeout(()=>{closeM();loadAlbums()},5000)}catch(e){st.textContent="⚠️ "+e.message}finally{ov.classList.remove("busy")}}
+async function deleteAlbum(i){try{const a=albums[i];if(i<legacy.length)return;if(!confirm(t(`¿Eliminar el álbum “${a.tituloEs}” y todas sus fotos?`,`Delete album “${a.tituloEn||a.tituloEs}” and all its photos?`)))return;await post({accion:"galeriaEliminarAlbum",slug:a.slug});setTimeout(loadAlbums,6000)}catch(e){st.textContent="⚠️ "+e.message}}
 
 
-ov.addEventListener("click",e=>{if(e.target===ov)closeM()});setLang(lang);loadAlbums();
+ov.addEventListener("click",e=>{if(e.target===ov)closeM()});setLang(lang);galleryLock();loadAlbums();
 
 </script>
-<button id="ravBackButton" type="button" class="ravBackButton" onclick="history.back()">← REGRESAR</button>
+<button id="ravBackButton" type="button" class="ravBackButton" onclick="location.href='https://www.riosdeaguavivaks.com/?acceso-admin=1'">← REGRESAR</button>
 <style>
 .ravBackButton{
   position:fixed;left:16px;bottom:16px;z-index:9999;
