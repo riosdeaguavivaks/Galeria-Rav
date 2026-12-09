@@ -7,5 +7,14 @@
     "subEn": "",
     "basePath": "eventos/ministerio-hope/",
     "portada": "portada.webp"
+  },
+  {
+    "slug": "aviva-el-fuego",
+    "tituloEs": "Aviva el Fuego",
+    "tituloEn": "Rekindled the Fire",
+    "subEs": "",
+    "subEn": "",
+    "basePath": "eventos/aviva-el-fuego/",
+    "portada": "portada.webp"
   }
 ]
